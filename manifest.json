@@ -1,6 +1,6 @@
 {
   "name": "Ivadz Nuvio Repo",
-  "version": "2.16.2",
+  "version": "2.17.0",
   "scrapers": [
     {
       "id": "fshd",
@@ -1019,6 +1019,34 @@
       "tags": [
         "séries turcas",
         "micro-dramas"
+      ]
+    },
+    {
+      "id": "moviebox",
+      "name": "MovieBox",
+      "description": "MovieBox - API | 1080p/720p | PT-BR dublado + original",
+      "version": "1.0.0",
+      "author": "cinemaos",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/moviebox.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "dash",
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "pt"
+      ],
+      "limited": false,
+      "disabledPlatforms": [],
+      "supportsExternalPlayer": true,
+      "tags": [
+        "filmes",
+        "séries"
       ]
     }
   ]
