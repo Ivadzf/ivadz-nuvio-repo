@@ -12,6 +12,17 @@
  * provider para de devolver fontes até as chaves serem atualizadas).
  * Nenhuma outra credencial é usada: o TMDB vem de globalThis.TMDB_API_KEY,
  * fornecida pelo app, como nos demais providers do repo.
+ *
+ * v1.0.1 (2026-12-04) — o teste no celular devolveu só 2 streams quando o app
+ * CinemaOS mostra 13 p/ City of God. Três mudanças, sem tocar na assinatura,
+ * nos hosts nem no parser de duração: (1) a busca agora tenta o título
+ * localizado E o original e fica com o subject mais rico em dublagens — o app
+ * busca pelo título em inglês (tmdbBrief usa language=en-US) e o provider
+ * buscava só pelo título pt-BR; (2) o H5 fino não pula mais o play-info: só
+ * dispensa o play-info quando o H5 trouxer resultado completo (>= 3 streams
+ * na dublagem, ou 720p+ com DASH); (3) o fechamento antecipado não descarta
+ * mais dublagens quando o total está fino (< 4 streams) — espera as demais
+ * terminarem.
  */
 var CryptoJS = require('crypto-js');
 
@@ -472,6 +483,61 @@ async function findSubject(title, year, type, season, episode) {
   return bestScore >= 40 ? best : null;
 }
 
+// Conta as dublagens do subject pelo detalhe (o array `dubs`); devolve o
+// detalhe junto p/ o chamador reutilizar sem buscar de novo.
+async function countDubs(subjectId) {
+  try {
+    var r = await call('/wefeed-mobile-bff/subject-api/get?subjectId=' + subjectId, { details: true });
+    var d = (r && r.json && r.json.data) || null;
+    return { detail: d, dubs: (d && d.dubs) || [] };
+  } catch (e) {
+    return { detail: null, dubs: [] };
+  }
+}
+
+// O app (CinemaOS) busca pelo título em inglês — o `tmdbBrief` dele usa
+// language=en-US — e o provider buscava só pelo título pt-BR, tentando o
+// original só quando a primeira busca não achava NADA. Se a busca em PT casa
+// um subject mais pobre (menos dublagens/streams), o resultado inteiro sai
+// fino. Por isso: tenta os DOIS títulos e fica com o subject com mais
+// dublagens; empatou, fica o do primeiro título. Com um só título distinto,
+// ou um só candidato, o comportamento é o de antes (sem chamadas extras).
+async function findBestSubject(info, type, season, episode) {
+  var titles = [];
+  [info.title, info.originalTitle].forEach(function (t) {
+    if (t && titles.indexOf(t) < 0) titles.push(t);
+  });
+  var cands = [];
+  var seenIds = {};
+  for (var i = 0; i < titles.length; i++) {
+    var s = null;
+    try {
+      s = await findSubject(titles[i], info.year ? String(info.year) : '', type, season, episode);
+    } catch (e) {
+      s = null;
+    }
+    if (!s) continue;
+    var sid = s.subjectId != null ? String(s.subjectId) : '';
+    if (!sid || seenIds[sid]) continue;
+    seenIds[sid] = true;
+    cands.push(s);
+  }
+  if (!cands.length) return null;
+  if (cands.length === 1) return { subject: cands[0], detail: null };
+  var best = null;
+  var bestDetail = null;
+  var bestDubs = -1;
+  for (var j = 0; j < cands.length; j++) {
+    var r = await countDubs(cands[j].subjectId != null ? String(cands[j].subjectId) : '');
+    if (r.dubs.length > bestDubs) {
+      bestDubs = r.dubs.length;
+      best = cands[j];
+      bestDetail = r.detail;
+    }
+  }
+  return { subject: best, detail: bestDetail };
+}
+
 // ---- play H5 -----------------------------------------------------------------
 
 function h5Referer(detailPath, id) {
@@ -682,22 +748,30 @@ async function scrapeSubject(s, type, se, ep, streams, pushCaps, isClosed) {
   }
   if (path) {
     var h5 = await h5Play(s.id, se, ep, path);
-    var got = 0;
+    // Streams que o H5 de fato empurrou nesta dublagem (o `got` antigo
+    // contava até os bloqueados pelo isClosed) — é o que decide se o
+    // play-info ainda precisa rodar.
+    var pushed = 0;
+    var hasDash = false;
+    var maxQ = 0;
     var hs = (h5 && h5.streams) || [];
     hs.forEach(function (st) {
       var url = (st && st.url) || '';
       if (!url || url.indexOf('magnet:') === 0 || isBrokenUrl(url)) return;
+      var fmt = formatOf(url, st.format);
       (st.resolutions || 'Auto').split(',').forEach(function (r) {
         var n = qualityNum(r);
         if (!isClosed()) {
           streams.push({
-            url: url, format: formatOf(url, st.format), quality: n > 0 ? n + 'p' : 'Auto',
+            url: url, format: fmt, quality: n > 0 ? n + 'p' : 'Auto',
             qualityNum: n, language: language,
             headers: { Referer: H5_BASE + '/', 'User-Agent': H5_UA },
             cdnThrottled: false, subjectId: s.id, streamId: st.id != null ? String(st.id) : ''
           });
+          pushed++;
+          if (fmt === 'dash') hasDash = true;
+          if (n > maxQ) maxQ = n;
         }
-        got++;
       });
     });
     var hd = (h5 && h5.dash) || [];
@@ -722,12 +796,20 @@ async function scrapeSubject(s, type, se, ep, streams, pushCaps, isClosed) {
             qualityNum: n, language: language, headers: headers,
             cdnThrottled: false, subjectId: s.id, streamId: dsh.id != null ? String(dsh.id) : ''
           });
+          pushed++;
+          hasDash = true;
+          if (n > maxQ) maxQ = n;
         }
-        got++;
       });
     });
     pushCaps(h5 && h5.captions, h5 && h5.extCaptions);
-    if (got > 0) return;
+    // H5 "completo" (>= 3 streams na dublagem, ou 720p+ com DASH) dispensa
+    // o play-info, como antes. H5 fino (ex.: 1 stream por dublagem — o caso
+    // do City of God no celular: 1080p dublado + 360p original) cai p/ o
+    // play-info e mescla; o dedup final (url+qualidade+idioma) tira as
+    // repetidas. Se o resultado já fechou, não há por que gastar a chamada.
+    var h5Complete = pushed >= 3 || (hasDash && maxQ >= 720);
+    if (h5Complete || isClosed()) return;
   }
 
   var r = await call(
@@ -814,17 +896,18 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     await tokenP;
     if (!info.title) return [];
 
-    var subject = await findSubject(info.title, info.year ? String(info.year) : '', type, s, e);
-    // Título original como 2ª tentativa (o TMDB em pt-BR nem sempre é o
-    // título que o MovieBox indexou).
-    if (!subject && info.originalTitle && info.originalTitle !== info.title) {
-      subject = await findSubject(info.originalTitle, info.year ? String(info.year) : '', type, s, e);
-    }
-    if (!subject) return [];
+    var found = await findBestSubject(info, type, s, e);
+    if (!found) return [];
+    var subject = found.subject;
     var subjectId = subject.subjectId != null ? String(subject.subjectId) : '';
 
-    var detail = await call('/wefeed-mobile-bff/subject-api/get?subjectId=' + subjectId, { details: true });
-    var d = (detail && detail.json && detail.json.data) || null;
+    // O detalhe do vencedor já veio da comparação de riqueza (findBestSubject)
+    // quando houve dois candidatos; com um só candidato, busca como antes.
+    var d = found.detail;
+    if (!d) {
+      var detail = await call('/wefeed-mobile-bff/subject-api/get?subjectId=' + subjectId, { details: true });
+      d = (detail && detail.json && detail.json.data) || null;
+    }
     var originalLang = 'Original';
     var subjects = [];
     var dubs = (d && d.dubs) || [];
@@ -857,18 +940,39 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         list.forEach(function (cap) {
           var url = (cap && (cap.url || cap.file)) || '';
           if (!url || isClosed()) return;
+          // O H5 e o play-info podem devolver a mesma legenda (o H5 fino
+          // agora também roda o play-info) — sem dedup ela apareceria 2x.
+          var dup = false;
+          for (var i = 0; i < captions.length; i++) {
+            if (captions[i].url === url) { dup = true; break; }
+          }
+          if (dup) return;
           captions.push({ url: url, label: (cap && (cap.lanName || cap.language || cap.name)) || 'Unknown' });
         });
       });
     }
 
     var needed = Math.min(subjects.length, Math.max(2, Math.floor((subjects.length + 1) / 2)));
+    // Quando o resultado está fino no momento em que `needed` resolve, a
+    // decisão é esperar TODAS as dublagens (não só até chegar a 4 streams):
+    // sem o latch, a 3ª dublagem completaria o total e a 4ª seria descartada.
+    var waitForAll = false;
     await parallelUntil(
       subjects.map(function (_, i) { return i; }),
       function (got) {
         var n = 0;
         for (var k in got) n++;
-        return n >= needed && (got[0] || streams.length > 0);
+        if (n < needed) return false;
+        if (!(got[0] || streams.length > 0)) return false;
+        // Resultado fino (< 4 streams): NÃO fecha cedo — espera as demais
+        // dublagens terminarem. Sem isso, o original + 1 dublado resolvem e
+        // o resto (que pode trazer os 720p/DASH que faltam) é descartado
+        // pelo isClosed(). O runtime não tem timers, então não há teto aqui:
+        // o limite é o do próprio fetch/motor, como já é em todo o resto do
+        // provider (busca, detalhe e token também aguardam sem timeout).
+        if (streams.length < 4) { waitForAll = true; return false; }
+        if (waitForAll) return false;
+        return true;
       },
       function (idx) { return scrapeSubject(subjects[idx], type, se, ep, streams, pushCaps, isClosed); }
     );
@@ -958,5 +1062,6 @@ module.exports._test = {
   norm: norm,
   stripTags: stripTags,
   parseMvhdDuration: parseMvhdDuration,
-  qualityNum: qualityNum
+  qualityNum: qualityNum,
+  findBestSubject: findBestSubject
 };

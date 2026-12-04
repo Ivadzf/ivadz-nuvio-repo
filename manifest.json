@@ -1,6 +1,6 @@
 {
   "name": "Ivadz Nuvio Repo",
-  "version": "2.17.0",
+  "version": "2.17.1",
   "scrapers": [
     {
       "id": "fshd",
@@ -1025,7 +1025,7 @@
       "id": "moviebox",
       "name": "MovieBox",
       "description": "MovieBox - API | 1080p/720p | PT-BR dublado + original",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "author": "cinemaos",
       "supportedTypes": [
         "movie",
