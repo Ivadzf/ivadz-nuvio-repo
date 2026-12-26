@@ -943,7 +943,7 @@
       "id": "animesfhd",
       "name": "AnimesFHD",
       "description": "Anime dublado e legendado (AnimesFHD) • HLS • 720p.",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "filename": "providers/animesfhd.js",
       "supportedTypes": [
         "tv"
