@@ -1,6 +1,6 @@
 // AnimesFHD — provider do Nuvio (REESCRITA ENXUTA).
 //
-// Site: https://animesfhd.net/ (PT-BR, animes, dublado e legendado).
+// Site: https://animesfhd.org/ (PT-BR, animes, dublado e legendado).
 // Sem login para navegar, sem captcha. Fluxo adaptado do provider
 // animesfhd.js do Kamirama (Kamirama-Plugin) — que nunca foi registrado
 // no manifest dele — reescrito do zero porque o bundle original
@@ -46,7 +46,7 @@
 // Nenhuma chamada passou de ~10 s (limite prático ~20 s).
 // Teste no Nuvio (celular do Davi) ainda pendente.
 
-const MAIN_URL = 'https://animesfhd.net';
+const MAIN_URL = 'https://animesfhd.org';
 const TMDB_API_URL = 'https://api.themoviedb.org/3';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36';
